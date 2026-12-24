@@ -38,6 +38,8 @@ const SETUP_FILE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.cts', '.mts', '.c
 const CONFIG_FILE_PATTERNS = [
   'vitest.config.{js,ts,mjs,cjs,mts,cts}',
   'vite.config.{js,ts,mjs,cjs,mts,cts}',
+  // Vitest 3 reads its projects from either name
+  'vitest.{workspace,projects}.{js,ts,mjs,cjs,mts,cts}',
 ];
 
 interface VitestSetupFileInfo {
@@ -75,7 +77,7 @@ type ProjectKind = 'storybook' | 'plain' | 'unknown';
  * replaces whatever was applied before it, so a leftover call in a Vitest setup file discards the
  * addon's annotations. This fix removes such calls when they only pass `.storybook/preview` or
  * `@storybook/addon-a11y/preview`, deletes setup files that end up empty, and drops their
- * `setupFiles` entries from the Vitest/Vite config files that reference them.
+ * `setupFiles` entries from the Vitest/Vite config and workspace files that reference them.
  */
 export const vitestSetupFile: Fix<VitestSetupFileOptions> = {
   id: 'vitest-setup-file',
@@ -763,7 +765,8 @@ function classifyConfigObject(
   const own: ProjectKind = isMergedConfig(editor, configObject) ? 'unknown' : 'plain';
   const rootConfig = getEnclosingRootConfig(editor, configObject);
   if (rootConfig === null) {
-    return own;
+    // A project in a workspace file has its root config in another file, and extends it only on request
+    return inheritsRootConfig(configObject, false) === false ? own : 'unknown';
   }
 
   const inherits = inheritsRootConfig(configObject, inheritsRootByDefault);

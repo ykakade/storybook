@@ -91,6 +91,26 @@ const ROOT_PLUGIN_PROJECT_CONFIG = dedent`
   });
 `;
 
+// The layout that `storybook add @storybook/addon-vitest` generated for Vitest 3
+const STORYBOOK_WORKSPACE = dedent`
+  import { defineWorkspace } from 'vitest/config';
+  import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+
+  export default defineWorkspace([
+    'vite.config.ts',
+    {
+      extends: 'vite.config.ts',
+      plugins: [storybookTest({ configDir: '.storybook' })],
+      test: {
+        name: 'storybook',
+        setupFiles: ['./.storybook/vitest.setup.ts'],
+      },
+    },
+  ]);
+`;
+
+const PLAIN_VITE_CONFIG = "export default { test: { name: 'unit' } };";
+
 const MAIN_CONFIG = { addons: ['@storybook/addon-vitest', '@storybook/addon-a11y'] };
 
 let fixtureRoot: string;
@@ -948,6 +968,120 @@ describe('vitestSetupFile', () => {
 
       expect(existsSync(setupFilePath)).toBe(false);
       expect(readFixture('vite.config.mts')).not.toContain('vitest.setup.ts');
+    });
+
+    describe('Vitest workspace files', () => {
+      it.each(['vitest.workspace.ts', 'vitest.workspace.mjs', 'vitest.projects.ts'])(
+        'removes the setup file and its entry in %s when the addon is not registered',
+        async (workspaceFile) => {
+          await migrate(
+            {
+              '.storybook/vitest.setup.ts': SB_8_6_0_SETUP_FILE,
+              'vite.config.ts': PLAIN_VITE_CONFIG,
+              [workspaceFile]: STORYBOOK_WORKSPACE,
+            },
+            { addons: [] }
+          );
+
+          expect(existsSync(path.join(fixtureRoot, '.storybook/vitest.setup.ts'))).toBe(false);
+          expect(readFixture('vite.config.ts')).toBe(PLAIN_VITE_CONFIG);
+          expect(readFixture(workspaceFile)).toMatchInlineSnapshot(`
+            "import { defineWorkspace } from 'vitest/config';
+            import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+
+            export default defineWorkspace([
+              'vite.config.ts',
+              {
+                extends: 'vite.config.ts',
+                plugins: [storybookTest({ configDir: '.storybook' })],
+                test: {
+                  name: 'storybook',
+                },
+              },
+            ]);"
+          `);
+        }
+      );
+
+      it('migrates a workspace that exports a plain array', async () => {
+        await migrate({
+          '.storybook/vitest.setup.ts': CUSTOM_CODE_SETUP_FILE,
+          'vitest.workspace.ts': STORYBOOK_WORKSPACE.replace('defineWorkspace([', '[').replace(
+            ']);',
+            '];'
+          ),
+        });
+
+        expect(readFixture('.storybook/vitest.setup.ts')).toContain('MotionGlobalConfig');
+        expect(readFixture('.storybook/vitest.setup.ts')).not.toContain('setProjectAnnotations');
+      });
+
+      it.each(['true', "'./vite.config.ts'"])(
+        'refuses a project that may get the Storybook plugin through extends: %s',
+        async (extendsValue) => {
+          const workspace = dedent`
+            export default [
+              {
+                extends: ${extendsValue},
+                test: { name: 'storybook', setupFiles: ['./.storybook/vitest.setup.ts'] },
+              },
+            ];
+          `;
+          const error = await migrateAndCaptureError({
+            '.storybook/vitest.setup.ts': PREVIEW_ONLY_SETUP_FILE,
+            'vite.config.ts': dedent`
+              import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+
+              export default { plugins: [storybookTest({ configDir: '.storybook' })] };
+            `,
+            'vitest.workspace.ts': workspace,
+          });
+
+          expect(error).toContain(
+            `<fixture>/.storybook/vitest.setup.ts: it is listed in "setupFiles" of a Vitest project whose plugins can't be read statically (<fixture>/vitest.workspace.ts)`
+          );
+          expect(readFixture('.storybook/vitest.setup.ts')).toBe(PREVIEW_ONLY_SETUP_FILE);
+          expect(readFixture('vitest.workspace.ts')).toBe(workspace);
+        }
+      );
+
+      it.each(['4.0.0', '5.0.0', null])(
+        'skips a setup file of a standalone portable-stories project on Vitest %s',
+        async (version) => {
+          installedVitestVersion = version;
+          const { result } = await check({
+            '.storybook/vitest.setup.ts': PREVIEW_ONLY_SETUP_FILE,
+            'vitest.workspace.ts': dedent`
+              export default [
+                { test: { name: 'portable', setupFiles: ['./.storybook/vitest.setup.ts'] } },
+                {
+                  extends: false,
+                  test: { name: 'other', setupFiles: ['./.storybook/vitest.setup.ts'] },
+                },
+              ];
+            `,
+          });
+
+          expect(result).toBeNull();
+        }
+      );
+
+      it('refuses a setup file shared with a portable-stories project in the workspace', async () => {
+        const workspace = STORYBOOK_WORKSPACE.replace(
+          "'vite.config.ts',",
+          "{ test: { name: 'portable', setupFiles: ['./.storybook/vitest.setup.ts'] } },"
+        );
+        const error = await migrateAndCaptureError({
+          '.storybook/vitest.setup.ts': PREVIEW_ONLY_SETUP_FILE,
+          'vitest.workspace.ts': workspace,
+        });
+
+        expect(error).toContain(
+          'it is also listed in "setupFiles" of a Vitest project without the Storybook plugin (<fixture>/vitest.workspace.ts)'
+        );
+        expect(readFixture('.storybook/vitest.setup.ts')).toBe(PREVIEW_ONLY_SETUP_FILE);
+        expect(readFixture('vitest.workspace.ts')).toBe(workspace);
+      });
     });
 
     it('refuses a root setup file when the projects are not readable statically', async () => {

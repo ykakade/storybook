@@ -299,6 +299,11 @@ const bootTestRunner = async ({
           reject(error);
         }
       });
+      // Every message sent to a dying child emits 'error', which stops the server if nobody listens.
+      // The 'exit' handler reports the crash.
+      spawnedChild.on('error', (error) => {
+        logger.debug(`Failed to reach the test runner process: ${error.message}`);
+      });
       child = spawnedChild;
       sentStoryIndex = undefined;
       stderr = [];

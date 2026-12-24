@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -754,22 +755,24 @@ describe('bootTestRunner', () => {
   describe('with one fake child per spawn', () => {
     type FakeChild = ReturnType<typeof fakeChild>;
     const fakeChild = () => {
-      const handlers: Record<string, (...args: any[]) => void> = {};
+      const events = new EventEmitter();
       let rejectSpawnHandler: ((error: Error) => void) | undefined;
       return {
         connected: true,
         stdout: { on: vi.fn() },
         stderr: { on: vi.fn() },
         on: vi.fn((event: string, handler: (...args: any[]) => void) => {
-          handlers[event] = handler;
+          events.on(event, handler);
         }),
         send: vi.fn(),
         kill: vi.fn(),
         catch: vi.fn((handler: (error: Error) => void) => {
           rejectSpawnHandler = handler;
         }),
-        message: (event: unknown) => handlers.message(event),
-        exit: (code: number | null, signal: string | null) => handlers.exit(code, signal),
+        message: (event: unknown) => events.emit('message', event),
+        exit: (code: number | null, signal: string | null) => events.emit('exit', code, signal),
+        failSend: (code: string) =>
+          events.emit('error', Object.assign(new Error(`write ${code}`), { code })),
         rejectSpawn: (error: Error) => rejectSpawnHandler?.(error),
       };
     };
@@ -827,6 +830,32 @@ describe('bootTestRunner', () => {
       spawned[0].exit(0, null);
       spawned[1].message({ type: 'ready' });
 
+      await vi.waitFor(() => expect(typesSentTo(spawned[1])).toEqual(['index', 'TRIGGER_RUN:b']));
+    });
+
+    it('should report one fatal error and run the next trigger when messages fail to reach a dying child', async () => {
+      const fatalErrors = vi.fn();
+      mockStore.subscribe('FATAL_ERROR', fatalErrors);
+      bootOnTrigger();
+      trigger('a');
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      spawned[0].message({ type: 'ready' });
+      await vi.waitFor(() => expect(typesSentTo(spawned[0])).toContain('TRIGGER_RUN:a'));
+
+      spawned[0].failSend('EPIPE');
+      spawned[0].failSend('EPIPE');
+      spawned[0].exit(null, 'SIGKILL');
+      spawned[0].failSend('ERR_IPC_CHANNEL_CLOSED');
+
+      expect(fatalErrors).toHaveBeenCalledTimes(1);
+      expect(fatalErrors.mock.calls[0][0].payload).toEqual({
+        message: 'The test runner process exited unexpectedly',
+        error: { message: 'Killed by SIGKILL' },
+      });
+
+      trigger('b');
+      await vi.waitFor(() => expect(spawned).toHaveLength(2));
+      spawned[1].message({ type: 'ready' });
       await vi.waitFor(() => expect(typesSentTo(spawned[1])).toEqual(['index', 'TRIGGER_RUN:b']));
     });
 

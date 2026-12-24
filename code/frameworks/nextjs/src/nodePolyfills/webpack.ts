@@ -2,6 +2,8 @@ import { createRequire } from 'node:module';
 import type { Configuration } from 'webpack';
 import type webpack from 'webpack';
 
+import { RemovedPolyfillHintPlugin } from './removed-polyfill-hint-plugin.ts';
+
 const NODE_PROTOCOL_REGEX = /^node:/;
 const require = createRequire(import.meta.url);
 
@@ -31,6 +33,7 @@ export const configureNodePolyfills = (
       Buffer: [nodePolyfillFallback.buffer, 'Buffer'],
       process: nodePolyfillFallback.process,
     }),
+    new RemovedPolyfillHintPlugin(),
   ];
 
   baseConfig.resolve = {

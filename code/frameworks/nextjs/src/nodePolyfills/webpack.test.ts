@@ -13,7 +13,7 @@ it('adds minimal node polyfills without crypto-browserify', () => {
     webpack
   );
 
-  expect(config.plugins).toHaveLength(2);
+  expect(config.plugins).toHaveLength(3);
   expect(config.plugins?.[1]).toBeInstanceOf(webpack.ProvidePlugin);
   expect(config.resolve?.fallback).toMatchObject({
     fs: false,

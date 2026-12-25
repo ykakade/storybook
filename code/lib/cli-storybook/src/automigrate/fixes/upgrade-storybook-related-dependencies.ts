@@ -2,13 +2,14 @@ import { dirname } from 'node:path';
 
 import {
   JsPackageManager,
+  findIncompatibleStorybookRange,
   getIncompatibleStorybookPackages,
   isCorePackage,
   isSatelliteAddon,
 } from 'storybook/internal/common';
 import { logger } from 'storybook/internal/node-logger';
 
-import { isGreaterThan } from 'verkit';
+import { getMajor, isGreaterThan, isPrerelease } from 'verkit';
 
 import { isAtOrPastVersion } from '../helpers/versionBoundary.ts';
 import type { Fix } from '../types.ts';
@@ -32,6 +33,62 @@ const VERSION_CEILINGS: Record<string, string> = {
 
 const scopeOf = (packageName: string) =>
   packageName.startsWith('@') ? packageName.slice(0, packageName.indexOf('/')) : null;
+
+async function findVersionToUpgradeTo({
+  packageManager,
+  packageName,
+  storybookVersion,
+  beforeVersion,
+  isInstalledCompatible,
+  constraint,
+}: {
+  packageManager: JsPackageManager;
+  packageName: string;
+  storybookVersion: string;
+  beforeVersion: string;
+  isInstalledCompatible: boolean;
+  constraint: string;
+}): Promise<string | null> {
+  const supportsStorybook = async (version: string) => {
+    const peerDependencies = await packageManager.getPublishedPeerDependencies(
+      packageName,
+      version
+    );
+    return !findIncompatibleStorybookRange(peerDependencies ?? {}, storybookVersion);
+  };
+
+  const latest = await packageManager.latestVersion(packageName, constraint || undefined);
+  if (!latest || (isInstalledCompatible && !isGreaterThan(latest, beforeVersion))) {
+    return null;
+  }
+  if (await supportsStorybook(latest)) {
+    return latest;
+  }
+
+  if (isPrerelease(storybookVersion) && !constraint) {
+    const next = await packageManager.latestVersion(`${packageName}@next`);
+    if (next && (await supportsStorybook(next))) {
+      return next;
+    }
+  }
+
+  let major = getMajor(latest);
+  while (major > getMajor(beforeVersion)) {
+    const older = await packageManager.latestVersion(
+      packageName,
+      [constraint, `<${major}.0.0`].filter(Boolean).join(' ')
+    );
+    if (!older || !isGreaterThan(older, beforeVersion)) {
+      break;
+    }
+    if (await supportsStorybook(older)) {
+      return older;
+    }
+    major = getMajor(older);
+  }
+
+  return isInstalledCompatible ? null : latest;
+}
 
 // A helping hand when upgrading to `latest`, not a complete solution: the user still has to check
 // other dependencies. See https://github.com/storybookjs/storybook/issues/25731#issuecomment-1977346398
@@ -90,7 +147,16 @@ export const upgradeStorybookRelatedDependencies = {
         return {
           packageName,
           beforeVersion,
-          afterVersion: await packageManager.latestVersion(packageName, constraint || undefined),
+          afterVersion:
+            beforeVersion &&
+            (await findVersionToUpgradeTo({
+              packageManager,
+              packageName,
+              storybookVersion,
+              beforeVersion,
+              isInstalledCompatible: !incompatibleDependencies.includes(packageName),
+              constraint,
+            })),
         };
       })
     );

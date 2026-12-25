@@ -22,6 +22,29 @@ type Context = {
   skipErrors?: boolean;
 };
 
+/** Find the first range on a Storybook package that excludes the given Storybook version. */
+export const findIncompatibleStorybookRange = (
+  dependencies: Partial<Record<string, string>>,
+  storybookVersion: string
+): string | undefined =>
+  Object.entries(dependencies)
+    .filter(
+      ([dep]) =>
+        storybookCorePackages[dep as keyof typeof storybookCorePackages] ||
+        consolidatedPackages[dep as keyof typeof consolidatedPackages]
+    )
+    .map(([_, versionRange]) => versionRange)
+    .find((versionRange) => {
+      // prevent issues with "tag" based versions e.g. "latest" or "next" instead of actual numbers
+      return (
+        versionRange &&
+        // We can't check compatibility for 0.x packages, so we skip ranges that only allow 0.x
+        versionRange.split('||').some((part) => !/^[~^]?0\./.test(part.trim())) &&
+        verkit.isValidRange(versionRange) &&
+        !verkit.satisfies(storybookVersion, versionRange, { includePrerelease: true })
+      );
+    });
+
 export const checkPackageCompatibility = async (
   dependency: string,
   context: Context
@@ -41,26 +64,10 @@ export const checkPackageCompatibility = async (
       homepage,
     } = dependencyPackageJson;
 
-    const packageStorybookVersion = Object.entries({
-      ...dependencies,
-      ...peerDependencies,
-    })
-      .filter(
-        ([dep]) =>
-          storybookCorePackages[dep as keyof typeof storybookCorePackages] ||
-          consolidatedPackages[dep as keyof typeof consolidatedPackages]
-      )
-      .map(([_, versionRange]) => versionRange)
-      .find((versionRange) => {
-        // prevent issues with "tag" based versions e.g. "latest" or "next" instead of actual numbers
-        return (
-          versionRange &&
-          // We can't check compatibility for 0.x packages, so we skip ranges that only allow 0.x
-          versionRange.split('||').some((part) => !/^[~^]?0\./.test(part.trim())) &&
-          verkit.isValidRange(versionRange) &&
-          !verkit.satisfies(currentStorybookVersion, versionRange, { includePrerelease: true })
-        );
-      });
+    const packageStorybookVersion = findIncompatibleStorybookRange(
+      { ...dependencies, ...peerDependencies },
+      currentStorybookVersion
+    );
 
     return {
       packageName: name,

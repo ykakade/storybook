@@ -1,4 +1,7 @@
-export { getIncompatibleStorybookPackages } from './getIncompatibleStorybookPackages.ts';
+export {
+  findIncompatibleStorybookRange,
+  getIncompatibleStorybookPackages,
+} from './getIncompatibleStorybookPackages.ts';
 export {
   type PackageIssuesReport,
   collectPackageIssues,

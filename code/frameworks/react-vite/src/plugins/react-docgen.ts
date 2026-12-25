@@ -15,9 +15,10 @@ import {
   parse,
 } from 'react-docgen';
 import * as TsconfigPaths from 'tsconfig-paths';
-import type { PluginOption } from 'vite';
+import type { Plugin } from 'vite';
 
 import actualNameHandler from './docgen-handlers/actualNameHandler.ts';
+import { createSharedImporter } from './docgen-importer.ts';
 import {
   RESOLVE_EXTENSIONS,
   ReactDocgenResolveError,
@@ -39,9 +40,10 @@ type Options = {
 export async function reactDocgen({
   include = /\.(mjs|tsx?|jsx?)$/,
   exclude = [/node_modules\/.*/],
-}: Options = {}): Promise<PluginOption> {
+}: Options = {}): Promise<Plugin> {
   const cwd = process.cwd();
   const filter = createFilter(include, exclude);
+  const sharedImporter = createSharedImporter();
 
   return {
     name: 'storybook:react-docgen-plugin',
@@ -52,7 +54,7 @@ export async function reactDocgen({
       }
 
       try {
-        const docgenResults = parseDocgen(src, id, createTsconfigMatchPath(id));
+        const docgenResults = parseDocgen(src, id, createTsconfigMatchPath(id), sharedImporter);
         const s = new MagicString(src);
 
         docgenResults.forEach((info) => {
@@ -75,6 +77,9 @@ export async function reactDocgen({
         throw e;
       }
     },
+    buildEnd() {
+      sharedImporter.clear();
+    },
   };
 }
 
@@ -84,17 +89,22 @@ export async function reactDocgen({
  * docgen. If that fails, retries once with the project Babel config, which keeps configs that add
  * parser syntax react-docgen lacks working. If both fail, the first error is thrown.
  */
-function parseDocgen(src: string, id: string, matchPath: TsconfigPaths.MatchPath | undefined) {
+function parseDocgen(
+  src: string,
+  id: string,
+  matchPath: TsconfigPaths.MatchPath | undefined,
+  sharedImporter: ReturnType<typeof createSharedImporter>
+) {
   const options = {
     resolver: defaultResolver,
     handlers,
-    importer: getReactDocgenImporter(matchPath),
     filename: id,
   };
 
   try {
     return parse(src, {
       ...options,
+      importer: sharedImporter.forComponent(createLookupModule(matchPath)),
       babelOptions: { babelrc: false, configFile: false },
     }) as DocObj[];
   } catch (isolatedError: any) {
@@ -102,7 +112,8 @@ function parseDocgen(src: string, id: string, matchPath: TsconfigPaths.MatchPath
       throw isolatedError;
     }
     try {
-      return parse(src, options) as DocObj[];
+      // The project Babel config can change how an imported file parses, so nothing is shared here.
+      return parse(src, { ...options, importer: getReactDocgenImporter(matchPath) }) as DocObj[];
     } catch (projectConfigError: any) {
       if (projectConfigError.code === ERROR_CODES.MISSING_DEFINITION) {
         throw projectConfigError;
@@ -116,7 +127,11 @@ function parseDocgen(src: string, id: string, matchPath: TsconfigPaths.MatchPath
 }
 
 export function getReactDocgenImporter(matchPath: TsconfigPaths.MatchPath | undefined) {
-  return makeFsImporter((filename, basedir) => {
+  return makeFsImporter(createLookupModule(matchPath));
+}
+
+function createLookupModule(matchPath: TsconfigPaths.MatchPath | undefined) {
+  return (filename: string, basedir: string) => {
     const mappedFilenameByPaths = (() => {
       if (matchPath) {
         // Without extensions, tsconfig-paths only tries `.js`, `.json` and `.node`, so an alias to a
@@ -146,7 +161,7 @@ export function getReactDocgenImporter(matchPath: TsconfigPaths.MatchPath | unde
     }
 
     throw new ReactDocgenResolveError(filename);
-  });
+  };
 }
 
 const matchPathByTsconfigPath = new Map<string, TsconfigPaths.MatchPath>();

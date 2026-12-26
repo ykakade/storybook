@@ -1,4 +1,9 @@
-import type { ESTree as E, ESTreeNode as Node, SourceEditor } from 'storybook/internal/csf-tools';
+import {
+  type ESTree as E,
+  type ESTreeNode as Node,
+  type SourceEditor,
+  wrapExpression,
+} from 'storybook/internal/csf-tools';
 
 // `ComponentMeta` and `ComponentStory` are left out: their type argument is always a component.
 const argsTypeNames = new Set(['Meta', 'MetaObj', 'Story', 'StoryFn', 'StoryObj']);
@@ -14,6 +19,7 @@ const LOOSER_THAN_INTERSECTION = new Set([
 // The component is never a custom args type: `preview.meta()` infers its args from `component`.
 export function customArgsTypes(editor: SourceEditor, component: Node | undefined) {
   const argsTypeLocalNames = new Set<string>();
+  const metaNames = new Set<string>();
   const typeAliases = new Map<string, E.TSType>();
 
   for (const node of editor.program.body) {
@@ -25,6 +31,9 @@ export function customArgsTypes(editor: SourceEditor, component: Node | undefine
           argsTypeNames.has(specifier.imported.name)
         ) {
           argsTypeLocalNames.add(specifier.local.name);
+          if (specifier.imported.name === 'Meta' && node.source.value.startsWith('@storybook/')) {
+            metaNames.add(specifier.local.name);
+          }
         }
       }
     }
@@ -104,6 +113,30 @@ export function customArgsTypes(editor: SourceEditor, component: Node | undefine
     });
 
   return {
+    // A bare Meta doesn't tie a custom render's args to the documented component's props.
+    preserveComponentType(annotation: E.TSTypeAnnotation) {
+      const type = annotation.typeAnnotation;
+      if (
+        !component ||
+        type.type !== 'TSTypeReference' ||
+        type.typeArguments ||
+        type.typeName.type !== 'Identifier' ||
+        !metaNames.has(type.typeName.name)
+      ) {
+        return;
+      }
+      const property = editor.parentOf(component);
+      if (property?.type !== 'Property' || property.method || property.kind !== 'init') {
+        return;
+      }
+      wrapExpression(
+        editor,
+        component,
+        property.shorthand ? 'component: (' : '(',
+        `) as ${type.typeName.name}['component']`
+      );
+    },
+
     read(annotation: Node | null | undefined): E.TSType[] {
       const type = annotation?.type === 'TSTypeAnnotation' ? annotation.typeAnnotation : annotation;
       return customArgs(argsType(type)?.typeArguments?.params[0]);

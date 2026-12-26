@@ -734,6 +734,70 @@ describe('stories codemod', () => {
     });
 
     describe('custom args types', () => {
+      it('keeps the args of a custom render independent of the documented component', async () => {
+        await expect(
+          transform(dedent`
+            import type { Meta as StoryMeta, StoryObj } from '@storybook/react-vite';
+            import { Icon } from './Icon';
+
+            const meta: StoryMeta = {
+              component: Icon,
+              parameters: { controls: { hideNoControlsWarning: true }, layout: 'fullscreen' },
+            };
+            export default meta;
+
+            type LibraryArgs = { filter: string; icon?: string };
+            export const Library: StoryObj<LibraryArgs> = {
+              args: { filter: '' },
+              render: (args) => <Gallery {...args} />,
+            };
+          `)
+        ).resolves.toMatchInlineSnapshot(`
+          import preview from "#.storybook/preview";
+          import type { Meta as StoryMeta } from "@storybook/react-vite";
+          import { Icon } from "./Icon";
+
+          const meta = preview.type<{ args: LibraryArgs }>().meta({
+            component: Icon as StoryMeta["component"],
+            parameters: { controls: {}, layout: "fullscreen" },
+          });
+
+          type LibraryArgs = { filter: string; icon?: string };
+          export const Library = meta.story({
+            args: { filter: "" },
+            render: (args) => <Gallery {...args} />,
+          });
+        `);
+      });
+
+      it.each([
+        ['component', 'component: component as Meta["component"]'],
+        ['component: useA ? A : B', 'component: (useA ? A : B) as Meta["component"]'],
+        ['component: () => <Icon />', 'component: (() => <Icon />) as Meta["component"]'],
+        ['component() { return <Icon />; }', 'component() {'],
+      ])('preserves the component expression in {%s}', async (input, expected) => {
+        const output = await transform(dedent`
+          import type { Meta, StoryObj } from '@storybook/react';
+          const meta: Meta = { ${input} };
+          export default meta;
+          export const Gallery: StoryObj<GalleryArgs> = { render: (args) => <Grid {...args} /> };
+        `);
+        expect(output).toContain(expected);
+      });
+
+      it('keeps component inference for a default render and preserves other controls', async () => {
+        const output = await transform(dedent`
+          import type { Meta, StoryObj } from '@storybook/react';
+          const meta: Meta = { component: Button };
+          export default meta;
+          export const Primary: StoryObj<ExtraArgs> = {
+            parameters: { controls: { hideNoControlsWarning: false, expanded: true } },
+          };
+        `);
+        expect(output).toContain('meta({ component: Button })');
+        expect(output).toContain('parameters: { controls: { expanded: true } }');
+      });
+
       it('carries the custom args type of the meta over to preview.type', async () => {
         await expect(
           transform(dedent`

@@ -3,6 +3,10 @@ import {
   type ESTree as E,
   type ESTreeNode as Node,
   loadCsf,
+  objectList,
+  objectProperty,
+  removeFromList,
+  type SourceEditor,
   printCsf,
   printString,
   outerSpan,
@@ -80,6 +84,20 @@ const isTypeWrapped = (node: Node): node is E.TSAsExpression | E.TSSatisfiesExpr
 // OXC types declare no annotation on binding identifiers, but TypeScript sources have them.
 const typeAnnotationOf = (id: Node) =>
   (id as { typeAnnotation?: E.TSTypeAnnotation | null }).typeAnnotation;
+
+function removeObsoleteControlsOption(editor: SourceEditor, parameters: Node | undefined) {
+  if (parameters?.type !== 'ObjectExpression') {
+    return;
+  }
+  const controls = objectProperty(parameters, 'controls')?.value;
+  if (controls?.type !== 'ObjectExpression') {
+    return;
+  }
+  const flag = objectProperty(controls, 'hideNoControlsWarning');
+  if (flag?.value.type === 'Literal' && typeof flag.value.value === 'boolean') {
+    removeFromList(editor, objectList(editor, controls), [flag]);
+  }
+}
 
 export async function storyToCsfFactory(info: FileInfo, options: PreviewImportOptions) {
   let csf;
@@ -359,6 +377,7 @@ export async function storyToCsfFactory(info: FileInfo, options: PreviewImportOp
     (node): node is E.ExportDefaultDeclaration => node.type === 'ExportDefaultDeclaration'
   );
   if (hasMeta && metaExport) {
+    removeObsoleteControlsOption(editor, csf._metaAnnotations.parameters);
     const previewMeta = () =>
       `${customArgs.typed(sbConfigImportName, [...metaArgsTypes, ...sharedArgsTypes])}.meta(`;
 
@@ -394,6 +413,14 @@ export async function storyToCsfFactory(info: FileInfo, options: PreviewImportOp
         const declarator = binding.node;
         const typeAnnotation = typeAnnotationOf(declarator.id);
         if (typeAnnotation) {
+          if (
+            sharedArgsTypes.length > 0 &&
+            storyInits.every(
+              ({ story }) => story.type === 'ObjectExpression' && objectProperty(story, 'render')
+            )
+          ) {
+            customArgs.preserveComponentType(typeAnnotation);
+          }
           metaArgsTypes.push(...customArgs.read(typeAnnotation));
           editor.edits.remove(typeAnnotation.start, typeAnnotation.end);
         }
@@ -414,6 +441,9 @@ export async function storyToCsfFactory(info: FileInfo, options: PreviewImportOp
   }
 
   for (const { init, story, argsTypes } of storyInits) {
+    if (story.type === 'ObjectExpression') {
+      removeObsoleteControlsOption(editor, objectProperty(story, 'parameters')?.value);
+    }
     const callee = `${customArgs.typed(metaVariableName, argsTypes, [
       ...metaArgsTypes,
       ...sharedArgsTypes,

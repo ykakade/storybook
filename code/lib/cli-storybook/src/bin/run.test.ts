@@ -1,12 +1,16 @@
 import { describe, expect, test, vi } from 'vitest';
 
+import { deprecate } from 'storybook/internal/node-logger';
+
 import { run } from './run.ts';
 
 const mockAdd = vi.hoisted(() => vi.fn());
+const mockLink = vi.hoisted(() => vi.fn());
 const mockSandbox = vi.hoisted(() => vi.fn());
 const mockTelemetry = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 
 vi.mock('../add.ts', () => ({ add: mockAdd }));
+vi.mock('../link.ts', () => ({ link: mockLink }));
 vi.mock('../sandbox.ts', () => ({ sandbox: mockSandbox }));
 vi.mock('storybook/internal/cli', () => ({
   globalSettings: vi.fn().mockResolvedValue(undefined),
@@ -23,6 +27,7 @@ vi.mock('storybook/internal/node-logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('storybook/internal/node-logger')>();
   return {
     ...actual,
+    deprecate: vi.fn(),
     logTracker: {
       ...actual.logTracker,
       writeToFile: vi.fn().mockResolvedValue('debug-storybook.log'),
@@ -79,6 +84,26 @@ describe('run', () => {
     await run(['node', 'storybook', 'sandbox', '--no-init']);
 
     expect(mockSandbox).toHaveBeenCalledWith(expect.objectContaining({ init: false }));
+    expect(exitSpy).not.toHaveBeenCalled();
+  });
+
+  test('link command warns that it is deprecated, then links the reproduction', async () => {
+    mockLink.mockResolvedValueOnce(undefined);
+
+    await run(['node', 'storybook', 'link', '--local', '--no-start', '../repro']);
+
+    expect(vi.mocked(deprecate).mock.calls).toMatchInlineSnapshot(`
+      [
+        [
+          "\`storybook link\` is deprecated and will be removed in Storybook 12.
+      Install your local build in the reproduction instead: https://storybook.js.org/docs/contribute/code#how-to-work-with-reproductions",
+        ],
+      ]
+    `);
+    expect(mockLink).toHaveBeenCalledWith({ target: '../repro', local: true, start: false });
+    expect(vi.mocked(deprecate).mock.invocationCallOrder[0]).toBeLessThan(
+      mockLink.mock.invocationCallOrder[0]
+    );
     expect(exitSpy).not.toHaveBeenCalled();
   });
 });

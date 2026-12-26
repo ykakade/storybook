@@ -10,12 +10,13 @@ import {
   versions,
 } from 'storybook/internal/common';
 import { withTelemetry } from 'storybook/internal/core-server';
-import { CLI_COLORS, logTracker, logger } from 'storybook/internal/node-logger';
+import { CLI_COLORS, deprecate, logTracker, logger } from 'storybook/internal/node-logger';
 import { addToGlobalContext, telemetry } from 'storybook/internal/telemetry';
 
 import { InvalidArgumentError, Option, program } from 'commander';
 import leven from 'leven';
 import picocolors from 'picocolors';
+import { dedent } from 'ts-dedent';
 
 import { version } from '../../package.json';
 import { add } from '../add.ts';
@@ -262,9 +263,17 @@ command('sandbox [filterValue]')
   });
 
 command('link <repo-url-or-directory>')
-  .description('Pull down a repro from a URL (or a local directory), link it, and run storybook')
+  .description(
+    '[deprecated] Pull down a repro from a URL (or a local directory), link it, and run storybook'
+  )
   .option('--local', 'Link a local directory already in your file system')
   .option('--no-start', 'Start the storybook', true)
+  .hook('preAction', () => {
+    deprecate(dedent`
+      \`storybook link\` is deprecated and will be removed in Storybook 12.
+      Install your local build in the reproduction instead: https://storybook.js.org/docs/contribute/code#how-to-work-with-reproductions
+    `);
+  })
   .action((target, { local, start, logfile }) =>
     link({ target, local, start }).catch(handleCommandFailure(logfile))
   );

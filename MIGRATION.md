@@ -1,5 +1,7 @@
 <h1>Migration</h1>
 
+- [From version 11.1.x to 11.2.0](#from-version-111x-to-1120)
+  - [`storybook link` is deprecated](#storybook-link-is-deprecated)
 - [From version 11.0.3 to 11.0.4](#from-version-1103-to-1104)
   - [Server-side docgen builds its TypeScript program from the stories](#server-side-docgen-builds-its-typescript-program-from-the-stories)
 - [From version 10.x to 11.0.0](#from-version-10x-to-1100)
@@ -652,6 +654,14 @@
   - [Webpack upgrade](#webpack-upgrade)
   - [Packages renaming](#packages-renaming)
   - [Deprecated embedded addons](#deprecated-embedded-addons)
+
+## From version 11.1.x to 11.2.0
+
+### `storybook link` is deprecated
+
+The `storybook link` command prints a deprecation warning and will be removed in Storybook 12. It is a helper for Storybook contributors, and it only links reproductions that use Yarn 2 or higher.
+
+To try a local Storybook build in a reproduction, pack the packages you changed and install them there. This works with npm, pnpm and Yarn. See [How to work with reproductions](https://storybook.js.org/docs/contribute/code#how-to-work-with-reproductions).
 
 ## From version 11.0.3 to 11.0.4
 

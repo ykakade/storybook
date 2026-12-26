@@ -209,25 +209,49 @@ If you are having trouble reproducing, try rerunning the command with the `--no-
 
 We encourage bug reports to include reproductions. In the same way that it's possible to [develop interactively](#start-developing) against example projects in the monorepo, it's also possible to develop against a reproduction repository.
 
-To do so, run the following command in the `code` directory of the monorepo:
+To do so, pack the Storybook packages you changed and install them in the reproduction. This works with npm, pnpm, and Yarn.
 
-```shell
-npx storybook@next link https://github.com/your-username/your-project.git
+1. Make sure the reproduction uses the same Storybook version as your checkout, which is the `version` in `code/core/package.json`. For the latest prerelease, run the following command in the reproduction:
+
+   ```shell
+   npx storybook@next upgrade
+   ```
+
+2. In the `code` directory of the monorepo, [build](#start-developing) the packages you changed, for example `storybook`:
+
+   ```shell
+   pnpm build storybook
+   ```
+
+3. Still in `code`, pack each of those packages, with `--dir` set to the package's directory. For `storybook`, that is `core`:
+
+   ```shell
+   pnpm --dir core pack --pack-destination /path/to/packed-storybook
+   ```
+
+4. Install the resulting files in the reproduction. With Yarn, put the package name and `file:` before the path, e.g. `yarn add --dev storybook@file:/path/to/packed-storybook/storybook-<version>.tgz`.
+
+   ```shell
+   npm install --save-dev /path/to/packed-storybook/storybook-<version>.tgz
+   ```
+
+After each change, repeat steps 2 to 4 and restart Storybook in the reproduction.
+
+If you changed a package that the reproduction only gets through another Storybook package, such as `@storybook/builder-vite`, override it with the packed file rather than installing it. Use `overrides` in `package.json` for npm, `overrides` in `pnpm-workspace.yaml` for pnpm, or `resolutions` in `package.json` for Yarn:
+
+```json
+{
+  "overrides": {
+    "@storybook/builder-vite": "file:/path/to/packed-storybook/storybook-builder-vite-<version>.tgz"
+  }
+}
 ```
 
-This command creates a project `../storybook-repros/your-project`, and automatically links it to your local Storybook code. After connecting it, you should be able to run Storybook and develop as mentioned [above](#start-developing).
+Then install the reproduction's dependencies. To pick up a new build of an overridden package, pack it again and run `npm update @storybook/builder-vite`, `pnpm update @storybook/builder-vite`, or `yarn install`, because `npm install` and `pnpm install` keep the copy they already installed.
 
-If you already have a reproduction on your local machine, you can similarly link it to your monorepo dev setup with the `--local` flag:
+<Callout variant="warning">
 
-```shell
-npx storybook@next link --local /path/to/local-repro-directory
-```
-
-<Callout variant="info" icon="💡">
-
-The `storybook link` command relies on [Yarn linking](https://yarnpkg.com/cli/link/) under the hood, so your reproduction must use [Yarn 2 or higher](https://yarnpkg.com/), even though the Storybook monorepo itself uses pnpm. Reproductions created with the [`storybook sandbox`](./how-to-reproduce.mdx) command use pnpm, so they cannot be linked this way. The process will fail if you're trying to link a project that doesn't use Yarn 2 or higher.
-
-Unlike a sandbox, a linked reproduction uses Yarn `portal:` links into the `code` directory, so rebuilt packages reach it without reinstalling.
+The `storybook link` command, which linked reproductions that use Yarn 2 or higher, is deprecated and will be removed in Storybook 12.
 
 </Callout>
 

@@ -59,63 +59,44 @@ async function getProjectPrettier(filePath: string): Promise<Prettier | undefine
   }
 }
 
+// Prettier's CLI merges `.editorconfig` under the Prettier config, its API only when asked to.
+const resolveMergedConfig = ({ resolveConfig }: Prettier, filePath: string) =>
+  resolveConfig(filePath, { editorconfig: true });
+
 /**
- * Format the content of a file using prettier. If prettier is not available in the user's project,
- * it will fallback to use editorconfig settings if available and formats the file by a
- * prettier-fallback.
+ * Format the content of a file with the project's Prettier config and `.editorconfig`, using the
+ * Prettier the project installed, or else the one next to Storybook. Without either config, or
+ * without a Prettier, the content is returned as is.
  */
 export async function formatFileContent(filePath: string, content: string): Promise<string> {
   try {
     // The Prettier next to the file first: a CLI run through npx has none of its own.
     const prettier = (await getProjectPrettier(filePath)) ?? (await getPrettier());
-    const { resolveConfig, format } = prettier;
-    const config = await resolveConfig(filePath);
+    const config = await resolveMergedConfig(prettier, filePath);
 
     if (!config || Object.keys(config).length === 0) {
-      return await formatWithEditorConfig(prettier, filePath, content);
+      return content;
     }
 
-    const result = await format(content, {
-      ...(config as any),
-      filepath: filePath,
-    });
-
-    return result;
-  } catch (error) {
+    return await prettier.format(content, { ...config, filepath: filePath });
+  } catch {
     return content;
   }
-}
-
-async function formatWithEditorConfig(
-  { resolveConfig, format }: Prettier,
-  filePath: string,
-  content: string
-): Promise<string> {
-  const config = await resolveConfig(filePath, { editorconfig: true });
-
-  if (!config || Object.keys(config).length === 0) {
-    return content;
-  }
-
-  return format(content, {
-    ...(config as any),
-    filepath: filePath,
-  });
 }
 
 /**
  * Format an edit of an existing file the way the project formats it: with the Prettier the project
- * installed and its Prettier config. Without such a config the content is returned as is, since
- * Prettier's defaults would restyle the whole file.
+ * installed, its Prettier config and its `.editorconfig`. Without a Prettier config the content is
+ * returned as is, since Prettier's defaults would restyle the whole file.
  */
 export async function formatExistingFile(filePath: string, content: string): Promise<string> {
   try {
     const prettier = await getProjectPrettier(filePath);
-    if (!prettier) {
+    if (!prettier || !(await prettier.resolveConfig(filePath))) {
       return content;
     }
-    const config = await prettier.resolveConfig(filePath);
-    return config ? await prettier.format(content, { ...config, filepath: filePath }) : content;
+    const config = await resolveMergedConfig(prettier, filePath);
+    return await prettier.format(content, { ...config, filepath: filePath });
   } catch {
     return content;
   }

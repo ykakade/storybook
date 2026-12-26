@@ -28,6 +28,56 @@ const createProject = (files: Record<string, string>) => {
 const edited =
   "import type { StorybookConfig } from '@storybook/vue3-vite'\nexport default { addons: ['a','b'] }\n";
 
+const tabIndented =
+  "export default {\n\tframework: {\n\t\tname: '@storybook/vue3-vite',\n\t},\n};\n";
+
+describe.each([
+  ['formatExistingFile', formatExistingFile],
+  ['formatFileContent', formatFileContent],
+])('%s with a Prettier config next to an .editorconfig', (_, format) => {
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('keeps the indentation the .editorconfig sets', async () => {
+    const file = createProject({
+      '.prettierrc': '{ "singleQuote": true }',
+      '.editorconfig': 'root = true\n[*]\nindent_style = tab\n',
+    });
+
+    await expect(format(file, tabIndented)).resolves.toBe(tabIndented);
+  });
+
+  it('keeps the line endings the .editorconfig sets', async () => {
+    const file = createProject({
+      '.prettierrc': '{ "singleQuote": true, "useTabs": true }',
+      '.editorconfig': 'root = true\n[*]\nend_of_line = crlf\n',
+    });
+    const crlf = tabIndented.replaceAll('\n', '\r\n');
+
+    await expect(format(file, crlf)).resolves.toBe(crlf);
+  });
+
+  it('applies only the .editorconfig sections that match the file', async () => {
+    const file = createProject({
+      '.prettierrc': '{ "singleQuote": true }',
+      '.editorconfig':
+        'root = true\n[*]\nindent_style = tab\n[*.ts]\nindent_style = space\nindent_size = 4\n',
+    });
+
+    await expect(format(file, tabIndented)).resolves.toBe(tabIndented.replaceAll('\t', '    '));
+  });
+
+  it('prefers an option of the Prettier config over the .editorconfig', async () => {
+    const file = createProject({
+      '.prettierrc': '{ "singleQuote": true, "useTabs": false, "tabWidth": 2 }',
+      '.editorconfig': 'root = true\n[*]\nindent_style = tab\nindent_size = 8\n',
+    });
+
+    await expect(format(file, tabIndented)).resolves.toBe(tabIndented.replaceAll('\t', '  '));
+  });
+});
+
 describe('formatExistingFile', () => {
   afterEach(() => {
     vi.restoreAllMocks();

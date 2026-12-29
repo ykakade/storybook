@@ -209,12 +209,18 @@ export function logUpgradeResults(
     doctorResults
   );
 
-  // If there are any failures, show detailed summary
-  if (failedProjects.length > 0) {
+  const hasDoctorIssues = Object.values(doctorResults).some(
+    (result) => result.status !== 'healthy'
+  );
+  if (hasDoctorIssues || failedProjects.length === 0) {
+    displayDoctorResults(doctorResults);
+  }
+  if (hasDoctorIssues || failedProjects.length > 0) {
     logTracker.enableLogWriting();
-    logger.step(
-      'The upgrade is complete, but some projects failed to upgrade or migrate completely. Please see the debug logs for more details.'
-    );
+  }
+
+  if (failedProjects.length > 0) {
+    logger.step('Upgrade incomplete. Review the failed migrations below and the debug logs.');
     // Display appropriate messages based on results
     if (successfulProjects.length > 0) {
       const successfulProjectsList = successfulProjects
@@ -240,7 +246,7 @@ export function logUpgradeResults(
       logger.log(`${CLI_COLORS.info('No applicable migrations:')}\n${projectList}`);
     }
   } else {
-    if (Object.values(doctorResults).every((result) => result.status === 'healthy')) {
+    if (!hasDoctorIssues) {
       logger.step(`${CLI_COLORS.success('Your project(s) have been upgraded successfully! 🎉')}`);
     } else {
       logger.step(
@@ -273,6 +279,8 @@ export function logUpgradeResults(
   logger.log(
     `For a full list of changes, please check our migration guide: ${CLI_COLORS.cta('https://storybook.js.org/docs/releases/migration-guide?ref=upgrade')}`
   );
+
+  return failedProjects;
 }
 
 const recordProjectVersion = (configDir: string, projectVersion: string) =>
@@ -671,18 +679,16 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
       async () => {
         logger.step('Checking the health of your project(s)..');
         doctorResults = await runMultiProjectDoctor(doctorProjects);
-        const hasIssues = displayDoctorResults(doctorResults);
-        if (hasIssues) {
-          logTracker.enableLogWriting();
-        }
       },
       { purpose: 'to verify the upgrade went well' }
     );
 
     // Display upgrade results summary
-    logUpgradeResults(automigrationResults, detectedAutomigrations, doctorResults);
-
-    const { failedProjects } = getUpgradeResults(automigrationResults, doctorResults);
+    const failedProjects = logUpgradeResults(
+      automigrationResults,
+      detectedAutomigrations,
+      doctorResults
+    );
     const failedConfigDirs = new Set(failedProjects.map(({ configDir }) => configDir));
 
     // A failed upgrade keeps the version it started from: like an agent upgrade, it may have left

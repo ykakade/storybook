@@ -14,7 +14,8 @@ import { blocker as webpack5Blocker } from './autoblock/block-webpack5-framework
 import type { AutoblockerResult, Blocker } from './autoblock/types.ts';
 import { runAutomigrations } from './automigrate/multi-project.ts';
 import { FixStatus } from './automigrate/types.ts';
-import { displayDoctorResults, runMultiProjectDoctor } from './doctor/index.ts';
+import { runMultiProjectDoctor } from './doctor/index.ts';
+import { DiagnosticStatus, DiagnosticType, type ProjectDoctorResults } from './doctor/types.ts';
 import { type UpgradeOptions, upgrade } from './upgrade.ts';
 import { type CollectProjectsSuccessResult, getProjects } from './util.ts';
 
@@ -87,7 +88,6 @@ beforeEach(() => {
     detectedAutomigrations: [],
   });
   vi.mocked(runMultiProjectDoctor).mockResolvedValue({});
-  vi.mocked(displayDoctorResults).mockReturnValue(false);
   vi.mocked(isCI).mockReturnValue(false);
   for (const method of ['info', 'step', 'log', 'warn', 'error', 'debug'] as const) {
     vi.mocked(logger[method]).mockImplementation(() => {});
@@ -108,6 +108,43 @@ describe('upgrade: refreshing the skills', () => {
       .mocked(telemetry)
       .mock.calls.filter(([eventType]) => eventType === 'upgrade')
       .map(([, payload]) => (payload as { skills?: unknown }).skills);
+
+  it.each(['healthy', 'has_issues'] as const)(
+    'reports an incomplete upgrade when doctor returns %s',
+    async (status) => {
+      const configDir = '/repo/a/.storybook';
+      useProjects(project(configDir));
+      vi.mocked(runMultiProjectDoctor).mockResolvedValue({
+        [configDir]: {
+          configDir,
+          status,
+          diagnostics: {
+            [DiagnosticType.PACKAGE_ISSUES]:
+              status === 'healthy' ? DiagnosticStatus.PASSED : DiagnosticStatus.HAS_ISSUES,
+          },
+          messages: { [DiagnosticType.PACKAGE_ISSUES]: 'Check installed packages' },
+        } as ProjectDoctorResults,
+      });
+      vi.mocked(logger.logBox).mockImplementation(() => {});
+      vi.mocked(runAutomigrations).mockResolvedValue({
+        automigrationResults: {
+          [configDir]: {
+            automigrationStatuses: { 'story-sort-to-main': FixStatus.FAILED },
+            automigrationErrors: { 'story-sort-to-main': 'Manual migration required' },
+            fileFailures: [],
+          },
+        },
+        detectedAutomigrations: [],
+      });
+
+      await expect(upgrade(baseOptions)).rejects.toThrow('Some automigrations failed');
+      expect(logger.log).not.toHaveBeenCalledWith(expect.stringContaining('looks good'));
+      expect(logger.step).toHaveBeenCalledWith(expect.stringContaining('Upgrade incomplete'));
+      if (status === 'has_issues') {
+        expect(logger.logBox).toHaveBeenCalledWith('Check installed packages', expect.anything());
+      }
+    }
+  );
 
   it('fails after reporting an incomplete automigration', async () => {
     vi.mocked(runAutomigrations).mockResolvedValue({
